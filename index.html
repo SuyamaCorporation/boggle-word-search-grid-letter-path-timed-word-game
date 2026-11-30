@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ボグル 文字グリッド ワードゲーム</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .cell { transition: all 0.15s; user-select:none; }
+  .cell.selected { background:#2563eb; transform:scale(1.1); }
+  .cell.path { background:#1d4ed8; }
+  .cell.valid-hint { animation:validFlash 0.3s ease; }
+  @keyframes validFlash { 0%{background:#166534} 100%{background:#1d4ed8} }
+  .word-chip { animation:slideIn 0.2s ease; }
+  @keyframes slideIn { from{opacity:0;transform:translateY(-10px)} to{opacity:1;transform:translateY(0)} }
+  #timerBar { transition:width 1s linear; }
+</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen">
+<div class="max-w-5xl mx-auto px-4 py-8">
+  <h1 class="text-3xl font-bold text-center mb-2 text-blue-400">ボグル ワードゲーム</h1>
+  <p class="text-center text-gray-400 mb-6">隣接する文字を繋いで単語を作ろう！</p>
+
+  <div class="flex justify-center gap-6 mb-6 flex-wrap">
+    <div class="text-center">
+      <div class="text-3xl font-bold text-yellow-400" id="scoreDisplay">0</div>
+      <div class="text-sm text-gray-400">スコア</div>
+    </div>
+    <div class="text-center">
+      <div class="text-3xl font-bold text-red-400" id="timerDisplay">2:00</div>
+      <div class="text-sm text-gray-400">残り時間</div>
+    </div>
+    <div class="text-center">
+      <div class="text-3xl font-bold text-green-400" id="wordCount">0</div>
+      <div class="text-sm text-gray-400">単語数</div>
+    </div>
+    <div class="text-center">
+      <div class="text-3xl font-bold text-purple-400" id="bestScore">0</div>
+      <div class="text-sm text-gray-400">最高スコア</div>
+    </div>
+  </div>
+
+  <!-- Timer bar -->
+  <div class="bg-gray-700 rounded-full h-2 mb-6 max-w-md mx-auto">
+    <div id="timerBar" class="bg-red-500 h-2 rounded-full" style="width:100%"></div>
+  </div>
+
+  <div class="flex gap-4 justify-center mb-4">
+    <label class="flex items-center gap-2 cursor-pointer">
+      <input type="radio" name="gameMode" value="timed" checked id="modeTimed" class="accent-blue-400"> タイマー(2分)
+    </label>
+    <label class="flex items-center gap-2 cursor-pointer">
+      <input type="radio" name="gameMode" value="free" id="modeFree" class="accent-blue-400"> フリーモード
+    </label>
+    <button onclick="startGame()" class="px-5 py-2 bg-blue-600 hover:bg-blue-500 rounded-lg font-bold" aria-label="新しいゲームを開始">新しいゲーム</button>
+  </div>
+
+  <!-- Current word display -->
+  <div class="text-center text-2xl font-bold mb-4 h-8 text-blue-200" id="currentWord"></div>
+
+  <!-- Grid -->
+  <div id="grid" class="grid gap-2 mx-auto mb-6" style="display:grid; grid-template-columns:repeat(4,1fr); max-width:320px;" role="grid" aria-label="ボグルグリッド"></div>
+
+  <!-- Submit -->
+  <div class="flex justify-center gap-3 mb-6">
+    <button onclick="submitWord()" id="submitBtn" class="px-6 py-2 bg-green-600 hover:bg-green-500 rounded-lg font-bold disabled:opacity-40" aria-label="単語を提出">提出 (Enter)</button>
+    <button onclick="clearSelection()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded-lg" aria-label="選択をクリア">クリア</button>
+  </div>
+
+  <div id="feedbackMsg" class="text-center text-lg font-bold mb-4 h-6"></div>
+
+  <!-- Found words -->
+  <div class="max-w-2xl mx-auto">
+    <h3 class="text-sm text-gray-400 mb-2">発見した単語:</h3>
+    <div id="foundWords" class="flex flex-wrap gap-2 min-h-10"></div>
+  </div>
+
+  <!-- Score breakdown -->
+  <div class="mt-4 text-center text-sm text-gray-500">
+    3文字=1点 | 4文字=2点 | 5文字=4点 | 6文字=6点 | 7文字=9点 | 8文字+=12点
+  </div>
+</div>
+
+<script>
+const WORD_LIST = new Set([
+  'ATE','EAT','TEA','ACE','AGE','AGO','AID','AIM','AIR','ALE','ANT','APE','APT','ARC','ARE','ARM',
+  'ART','ASH','ASK','ATE','AWE','AXE','BAD','BAG','BAN','BAR','BAT','BED','BIG','BIT','BOW','BOX',
+  'BOY','BUD','BUG','BUN','BUS','BUT','BUY','CAB','CAN','CAP','CAR','CAT','COP','COT','COW','CRY',
+  'CUB','CUP','CUT','DAD','DIM','DIP','DOT','DUG','DUO','DYE','EAR','EEL','EGG','ELM','EMU','END',
+  'ERA','EYE','FAN','FAR','FAT','FIG','FIT','FIX','FLU','FLY','FOB','FOE','FOG','FUN','GAP','GAS',
+  'GEL','GEM','GNU','GOT','GUM','GUN','GUT','GUY','HAD','HAM','HAS','HAT','HIM','HIS','HIT','HOG',
+  'HOP','HOT','HOW','HUB','HUG','HUM','HUT','ICE','ILL','INN','ION','IRE','IVY','JAB','JAM','JAR',
+  'JAW','JET','JOG','JOT','JOY','JUG','JUT','KEG','KIT','LAB','LAD','LAP','LAW','LAX','LAY','LEG',
+  'LET','LID','LIP','LIT','LOG','LOT','LOW','MAP','MAT','MAW','MEN','MET','MIX','MOB','MOM','MOP',
+  'MOW','MUD','MUG','NAP','NET','NOD','NOR','NOT','NOW','NUN','NUT','OAK','OAR','OAT','ODD','ODE',
+  'OFT','OIL','OLD','OPT','ORB','ORE','OUR','OWE','OWL','OWN','PAD','PAL','PAN','PAP','PAR','PAT',
+  'PAW','PAY','PEA','PEG','PEN','PEP','PET','PIE','PIG','PIN','PIT','PLY','POD','POI','POP','POT',
+  'POW','PRY','PUB','PUG','PUN','PUP','PUS','PUT','RAG','RAM','RAN','RAP','RAT','RAW','RAY','RED',
+  'REF','RIB','RID','RIG','RIM','ROB','ROD','ROT','ROW','RUB','RUG','RUM','RUN','RUT','SAC','SAD',
+  'SAG','SAP','SAT','SAW','SAY','SEA','SET','SEW','SHE','SIP','SIR','SIT','SIX','SKI','SKY','SLY',
+  'SOB','SOD','SON','SOP','SOT','SOW','SOY','SPA','SPY','STY','SUM','SUN','SUP','TAB','TAD','TAN',
+  'TAP','TAR','TAT','TAX','TEN','THE','TIE','TIN','TIP','TOE','TON','TOP','TOT','TOW','TOY','TUB',
+  'TUG','TUN','TWO','URN','USE','VAN','VAT','VIA','VIE','VOW','WAD','WAG','WAR','WAS','WAX','WAY',
+  'WEB','WED','WIG','WIN','WIT','WOE','WOK','WON','WOO','YAK','YAM','YAP','YAW','YEA','YEW','YIP',
+  'ABLE','ACID','AGED','ALSO','ALTO','ARCH','AREA','ARMY','AWAY','BACK','BAIL','BAKE','BALD','BALE',
+  'BALL','BAND','BANK','BARE','BARK','BARN','BASE','BATH','BEAD','BEAN','BEAR','BEAT','BELT','BEND',
+  'BEST','BIRD','BITE','BLOW','BLUE','BLUR','BOAT','BOLD','BOLT','BOND','BONE','BOOK','BOOM','BOOT',
+  'BORE','BORN','BOTH','BOWL','BROW','BUCK','BULK','BULL','BUMP','BURN','CALL','CALM','CAME','CARD',
+  'CARE','CART','CASE','CASH','CAST','CAVE','CELL','CHAT','CHIN','CHIP','CLAM','CLAP','CLAY','CLIP',
+  'CLUB','CLUE','COAL','COAT','CODE','COIL','COIN','COLD','COLT','COME','CONE','COOK','COOL','COPE',
+  'COPY','CORD','CORE','CORN','COST','COUP','COVE','COWL','CRAB','CROP','CROW','CUBE','CULT','CURE',
+  'CURL','DAMP','DARE','DARK','DART','DASH','DATA','DAWN','DEAD','DEAL','DEAN','DEAR','DEBT','DECK',
+  'DEED','DEEP','DEER','DEFT','DENY','DESK','DIAL','DIET','DIME','DINE','DIRT','DISK','DIVE','DOCK',
+  'DOME','DONE','DOOR','DOSE','DOTE','DOVE','DOWN','DRAB','DRAG','DRAW','DREW','DRIP','DROP','DRUM',
+  'DUEL','DUKE','DULL','DUMP','DUNG','DUSK','DUST','EACH','EARN','EASE','EAST','EDGE','ELSE','EMIT',
+  'EPIC','EVEN','EVER','EVIL','EXAM','FACE','FACT','FAIL','FAIR','FAKE','FAME','FARM','FAST','FATE',
+  'FAWN','FEEL','FEET','FELL','FELT','FERN','FIRE','FIRM','FISH','FIST','FLAG','FLAT','FLAW','FLEA',
+  'FLEW','FLEX','FLIP','FLOW','FOAM','FOLD','FOLK','FOND','FONT','FOOD','FOOL','FORE','FORK','FORM',
+  'FORT','FOUL','FOUR','FREE','FROG','FROM','FUEL','FULL','FUME','FUND','FUSE','GAIN','GALE','GAME',
+  'GANG','GASP','GATE','GAVE','GAZE','GEAR','GENE','GIFT','GILD','GILT','GIVE','GLAD','GLEE','GLOW',
+  'GLUE','GOAD','GOAT','GOLD','GOLF','GONE','GORE','GOWN','GRAB','GRAY','GREW','GRIN','GRIP','GRIT',
+  'GROW','GULF','GUST','HAIL','HAIR','HALF','HALL','HALT','HAND','HANG','HARD','HARE','HARM','HARP',
+  'HAVE','HAWK','HAZE','HEAD','HEAL','HEAP','HEAR','HEAT','HEEL','HELD','HELM','HELP','HERB','HERD',
+  'HERO','HIGH','HILL','HILT','HIRE','HOLD','HOLE','HOLY','HOME','HOOD','HOOK','HOPE','HORN','HOSE',
+  'HOST','HOUR','HULL','HUNG','HUNT','HURT','ICON','IDEA','IDLE','INCH','IRON','ISLE','ITEM','JADE',
+  'JUMP','JUST','KEEN','KEPT','KICK','KIND','KING','KNIT','KNOB','KNOT','KNOW','LACE','LACK','LAID',
+  'LAKE','LAND','LANE','LARK','LASH','LASS','LAST','LATE','LAWN','LEAD','LEAF','LEAN','LEAP','LEFT',
+  'LEND','LESS','LEST','LIFT','LIKE','LILY','LIME','LINE','LINT','LION','LIST','LIVE','LOAD','LOAN',
+  'LOCK','LOFT','LONE','LONG','LOOK','LOOM','LOON','LORE','LORE','LORN','LOSE','LOSS','LOST','LOUD',
+  'LOVE','LUCK','LURE','LURK','LUSH','MADE','MAIL','MAIN','MAKE','MANE','MANY','MARK','MARS','MAST',
+  'MATE','MEAL','MEAN','MEAT','MEET','MELT','MEMO','MENU','MESH','MILD','MILE','MILK','MIND','MINE',
+  'MINT','MISS','MIST','MOAT','MOCK','MOLE','MOOD','MOON','MORE','MOST','MOTH','MOVE','MUCH','MULE',
+  'MUST','MYTH','NAIL','NAME','NAPE','NARK','NARY','NAVE','NAVY','NEAR','NEAT','NECK','NEED','NEST',
+  'NEWS','NEXT','NICE','NINE','NODE','NOEL','NONE','NOON','NORM','NOSE','NOTE','NOUN','NUDE','NULL',
+  'OATH','OBOE','ONCE','ONLY','OPEN','ORAL','ORBS','OVAL','OVEN','OVER','OWED','PACE','PACK','PAGE',
+  'PAID','PAIN','PALE','PALM','PANE','PARK','PART','PASS','PAST','PATH','PAVE','PEAK','PEEL','PEER',
+  'PERK','PEST','PICK','PILE','PINE','PINK','PIPE','PITY','PLAN','PLAY','PLEA','PLOD','PLOT','PLOW',
+  'PLUM','PLUS','POEM','POET','POLE','POLL','POND','POOL','POOR','POPE','PORE','PORT','POSE','POST',
+  'POUR','PREY','PRIM','PROD','PROP','PROS','PULL','PUMP','PURE','PUSH','QUAD','RAIL','RAIN','RAKE',
+  'RAMP','RANG','RANK','RANT','RAPE','RARE','RASH','RATE','RAVE','READ','REAL','REAP','REEL','RELY',
+  'RENT','REPS','REST','RICE','RICH','RIDE','RIFE','RING','RIOT','RISE','RISK','ROAD','ROAM','ROAR',
+  'ROBE','ROCK','ROLE','ROLL','ROMP','ROOF','ROOM','ROOT','ROPE','ROSE','RUIN','RULE','RUSH','RUST',
+  'SAFE','SAGE','SAIL','SAKE','SALE','SALT','SAME','SAND','SANE','SANG','SANK','SASH','SAVE','SCAM',
+  'SCAN','SCAR','SEAL','SEAM','SEAT','SEED','SEEK','SEEM','SEEP','SELL','SEND','SENT','SHED','SHIN',
+  'SHIP','SHOP','SHOT','SHOW','SHUT','SICK','SIGH','SIGN','SILK','SILL','SING','SINK','SITE','SIZE',
+  'SKIP','SLAB','SLID','SLIM','SLIP','SLOP','SLOT','SLOW','SLUG','SLUM','SNAP','SNOB','SNOW','SOAK',
+  'SOAP','SOCK','SOFT','SOIL','SOLD','SOLE','SOME','SONG','SORE','SORT','SOUL','SOUP','SOUR','SPAN',
+  'SPAR','SPEC','SPED','SPIN','SPIT','SPOT','SPUR','STAB','STAG','STAR','STAY','STEM','STEP','STEW',
+  'STIR','STOP','STUB','SUCH','SUIT','SUNG','SUNK','SURE','SURF','SWAM','SWAN','SWAP','SWAT','SWAY',
+  'SWIM','TAIL','TAKE','TALE','TALL','TAME','TAPS','TARE','TARN','TART','TASK','TAUT','TEAR','TEED',
+  'TELL','TEND','TENT','TERM','TEST','TEXT','THAN','THAT','THEM','THEN','THEY','THIN','THIS','THUD',
+  'TICK','TIDE','TIED','TIER','TILE','TILL','TILT','TIME','TINY','TIRE','TOAD','TOLD','TOLL','TOME',
+  'TONE','TONG','TOOL','TORE','TORN','TOTE','TOUR','TOWN','TRAP','TRAY','TREE','TRIM','TRIO','TRIP',
+  'TROD','TROY','TRUE','TUBE','TUCK','TUFT','TUNE','TUSK','TUTU','TWIN','TYPE','UGLY','UNDO','UNIT',
+  'UPON','URGE','VAIN','VALE','VANE','VARY','VAST','VEIL','VEIN','VERB','VERY','VEST','VIBE','VIEW',
+  'VINE','VOID','VOLT','VOTE','WADE','WAGE','WAKE','WALK','WALL','WAND','WANE','WARM','WARP','WART',
+  'WASH','WAVE','WEAK','WEAL','WEAN','WEAR','WELD','WELL','WENT','WERE','WEST','WHAT','WHEN','WHET',
+  'WHIM','WHIP','WHIZ','WHOM','WIDE','WILE','WILT','WIND','WINE','WING','WIRE','WISE','WISH','WITH',
+  'WOKE','WOLD','WOLF','WOOD','WOOL','WORD','WORE','WORM','WORN','WOVE','WRAP','WREN','WRIT','YELL',
+  'YELP','YORE','YOUR','YULE','ZERO','ZEST','ZINC','ZONE','ZOOM'
+]);
+
+const LETTERS = 'AAAAAABBCCDDDEEEEEEEFGGHHHIIIIIJKLLLLMMNNNNOOOOPPQRRRSSSSTTTTTUUVWXYZ';
+let grid = [];
+let selected = [];
+let foundWords = new Set();
+let score = 0;
+let timer = 120;
+let timerInterval = null;
+let gameActive = false;
+let bestScore = 0;
+
+function startGame() {
+  clearInterval(timerInterval);
+  grid = generateGrid();
+  selected = [];
+  foundWords = new Set();
+  score = 0;
+  gameActive = true;
+  document.getElementById('scoreDisplay').textContent = '0';
+  document.getElementById('wordCount').textContent = '0';
+  document.getElementById('foundWords').innerHTML = '';
+  document.getElementById('currentWord').textContent = '';
+  document.getElementById('feedbackMsg').textContent = '';
+
+  const isTimed = document.getElementById('modeTimed').checked;
+  timer = 120;
+  renderGrid();
+
+  if (isTimed) {
+    updateTimerDisplay();
+    timerInterval = setInterval(() => {
+      timer--;
+      updateTimerDisplay();
+      document.getElementById('timerBar').style.width = (timer / 120 * 100) + '%';
+      if (timer <= 0) {
+        clearInterval(timerInterval);
+        gameActive = false;
+        document.getElementById('feedbackMsg').textContent = 'ゲーム終了！';
+        document.getElementById('feedbackMsg').className = 'text-center text-lg font-bold mb-4 text-yellow-400';
+      }
+    }, 1000);
+  } else {
+    document.getElementById('timerDisplay').textContent = '∞';
+    document.getElementById('timerBar').style.width = '100%';
+  }
+}
+
+function generateGrid() {
+  const letters = [];
+  // Ensure vowels
+  const vowels = 'AAEEIIOOU'.split('');
+  while (letters.length < 16) {
+    if (letters.length < 5) {
+      letters.push(vowels[Math.floor(Math.random() * vowels.length)]);
+    } else {
+      letters.push(LETTERS[Math.floor(Math.random() * LETTERS.length)]);
+    }
+  }
+  letters.sort(() => Math.random() - 0.5);
+  return letters;
+}
+
+function renderGrid() {
+  const g = document.getElementById('grid');
+  g.innerHTML = '';
+  grid.forEach((letter, idx) => {
+    const cell = document.createElement('div');
+    cell.className = 'cell w-full aspect-square flex items-center justify-center text-2xl font-bold bg-gray-700 hover:bg-gray-600 rounded-xl cursor-pointer select-none border-2 border-gray-600';
+    cell.textContent = letter;
+    cell.dataset.idx = idx;
+    cell.setAttribute('role', 'gridcell');
+    cell.setAttribute('aria-label', `文字 ${letter}`);
+    cell.setAttribute('tabindex', '0');
+    cell.onclick = () => selectCell(idx);
+    cell.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') selectCell(idx); };
+    g.appendChild(cell);
+  });
+}
+
+function getCellEl(idx) {
+  return document.querySelector(`[data-idx="${idx}"]`);
+}
+
+function isAdjacent(a, b) {
+  const ar = Math.floor(a / 4), ac = a % 4;
+  const br = Math.floor(b / 4), bc = b % 4;
+  return Math.abs(ar - br) <= 1 && Math.abs(ac - bc) <= 1 && a !== b;
+}
+
+function selectCell(idx) {
+  if (!gameActive) return;
+  if (selected.includes(idx)) {
+    // Deselect last
+    if (selected[selected.length - 1] === idx) {
+      selected.pop();
+      getCellEl(idx).classList.remove('selected');
+    }
+    return;
+  }
+  if (selected.length > 0 && !isAdjacent(selected[selected.length - 1], idx)) return;
+  selected.push(idx);
+  const el = getCellEl(idx);
+  el.classList.add('selected');
+  document.getElementById('currentWord').textContent = selected.map(i => grid[i]).join('');
+}
+
+function clearSelection() {
+  selected.forEach(i => {
+    const el = getCellEl(i);
+    if (el) el.classList.remove('selected', 'path');
+  });
+  selected = [];
+  document.getElementById('currentWord').textContent = '';
+}
+
+function submitWord() {
+  const word = selected.map(i => grid[i]).join('');
+  const fb = document.getElementById('feedbackMsg');
+  if (word.length < 3) {
+    fb.textContent = '3文字以上必要です';
+    fb.className = 'text-center text-lg font-bold mb-4 text-orange-400';
+    clearSelection();
+    return;
+  }
+  if (foundWords.has(word)) {
+    fb.textContent = `「${word}」はすでに発見済みです`;
+    fb.className = 'text-center text-lg font-bold mb-4 text-orange-400';
+    clearSelection();
+    return;
+  }
+  if (!WORD_LIST.has(word)) {
+    fb.textContent = `「${word}」は有効な単語ではありません`;
+    fb.className = 'text-center text-lg font-bold mb-4 text-red-400';
+    clearSelection();
+    return;
+  }
+
+  // Valid word
+  const pts = wordScore(word.length);
+  score += pts;
+  foundWords.add(word);
+  document.getElementById('scoreDisplay').textContent = score;
+  document.getElementById('wordCount').textContent = foundWords.size;
+  fb.textContent = `+${pts}点！「${word}」`;
+  fb.className = 'text-center text-lg font-bold mb-4 text-green-400';
+
+  const chip = document.createElement('span');
+  chip.className = 'word-chip px-2 py-1 bg-green-800 rounded text-sm font-bold';
+  chip.textContent = `${word} (+${pts})`;
+  document.getElementById('foundWords').prepend(chip);
+
+  if (score > bestScore) {
+    bestScore = score;
+    document.getElementById('bestScore').textContent = bestScore;
+  }
+  clearSelection();
+}
+
+function wordScore(len) {
+  if (len <= 3) return 1;
+  if (len === 4) return 2;
+  if (len === 5) return 4;
+  if (len === 6) return 6;
+  if (len === 7) return 9;
+  return 12;
+}
+
+function updateTimerDisplay() {
+  const m = Math.floor(timer / 60);
+  const s = timer % 60;
+  document.getElementById('timerDisplay').textContent = `${m}:${String(s).padStart(2,'0')}`;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.activeElement.tagName !== 'BUTTON') submitWord();
+  if (e.key === 'Escape') clearSelection();
+});
+
+startGame();
+</script>
+</body>
+</html>
